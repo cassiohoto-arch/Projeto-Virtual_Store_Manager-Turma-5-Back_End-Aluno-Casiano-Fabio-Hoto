@@ -1,0 +1,24 @@
+{
+  "name": "virtual-store-manager",
+  "version": "1.0.0",
+  "description": "Sistema de gerenciamento de loja virtual com Node.js, TypeScript e PostgreSQL",
+  "main": "dist/main.js",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "db:schema": "psql -U postgres -d virtual_store -f database/schema.sql"
+  },
+  "author": "Casiano Fabio Hoto",
+  "license": "ISC",
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
