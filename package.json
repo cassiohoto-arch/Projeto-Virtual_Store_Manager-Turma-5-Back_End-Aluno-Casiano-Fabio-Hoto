@@ -7,7 +7,8 @@
     "dev": "tsx watch src/main.ts",
     "build": "tsc",
     "start": "node dist/main.js",
-    "db:schema": "psql -U postgres -d virtual_store -f database/schema.sql"
+    "db:schema": "psql -U postgres -d virtual_store -f database/schema.sql",
+    "db:setup": "tsx src/setup.ts"
   },
   "author": "Casiano Fabio Hoto",
   "license": "ISC",
