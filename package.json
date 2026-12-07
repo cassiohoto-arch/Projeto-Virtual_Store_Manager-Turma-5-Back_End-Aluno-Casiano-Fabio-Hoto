@@ -11,7 +11,9 @@
     "db:setup": "tsx src/setup.ts",
     "test:clients": "tsx src/tests/clients.test.ts",
     "build": "tsc",
-"start": "node dist/main.js"
+"start": "node dist/main.js",
+"test:products": "tsx src/tests/products.test.ts",
+"test:inventory": "tsx src/tests/inventory.test.ts"
   },
   
   "author": "Casiano Fabio Hoto",

@@ -27,13 +27,16 @@ export interface Product {
   id: number;
   name: string;
   price: number;
+  stock: number;
   createdAt: Date;
 }
 
 export interface InventoryItem {
   productId: number;
   productName: string;
+  price: number;
   quantity: number;
+  updatedAt: Date;
 }
 
 export interface OrderItem {
@@ -100,4 +103,122 @@ export class NewCustomer {
   }
 }
 
+// ------------------------------------------------------------
+// Classe de entrada: novo produto
+// ------------------------------------------------------------
+export class NewProduct {
+  private readonly name: string;
+  private readonly price: number;
+  private readonly initialStock: number;
+
+  constructor(name: string, price: number, initialStock: number = 0) {
+    this.name = name.trim();
+
+    // A coluna price e NUMERIC(10,2): guarda no maximo duas casas.
+        this.price = Math.round(price * 100) / 100;
+
+    this.initialStock = initialStock;
+  }
+
+  validate(): void {
+    if (this.name.length < 2) {
+      throw new BusinessError(
+        "O nome do produto precisa ter pelo menos 2 caracteres.",
+      );
+    }
+
+    if (this.name.length > 120) {
+      throw new BusinessError(
+        "O nome do produto pode ter no maximo 120 caracteres.",
+      );
+    }
+
+    // isFinite barra NaN e Infinity. Se alguem passar Number("abc"),
+    // o valor e NaN e cai aqui.
+    if (Number.isFinite(this.price) === false) {
+      throw new BusinessError("O preco informado nao e um numero valido.");
+    }
+
+    if (this.price <= 0) {
+      throw new BusinessError("O preco do produto precisa ser maior que zero.");
+    }
+
+    if (this.price > 1000000) {
+      throw new BusinessError(
+        "O preco do produto nao pode passar de 1.000.000,00.",
+      );
+    }
+
+    // isInteger barra 1.5, 2.7 e afins. Estoque e contagem de itens.
+    if (Number.isInteger(this.initialStock) === false) {
+      throw new BusinessError("O estoque inicial precisa ser um numero inteiro.");
+    }
+
+    if (this.initialStock < 0) {
+      throw new BusinessError("O estoque inicial nao pode ser negativo.");
+    }
+  }
+
+  getName(): string {
+    return this.name;
+  }
+
+  getPrice(): number {
+    return this.price;
+  }
+
+  getInitialStock(): number {
+    return this.initialStock;
+  }
+}
+
+// ------------------------------------------------------------
+// Classe de entrada: movimentacao de estoque
+// ------------------------------------------------------------
+export class NewStockMovement {
+  private readonly productId: number;
+  private readonly quantity: number;
+
+  constructor(productId: number, quantity: number) {
+    this.productId = productId;
+    this.quantity = quantity;
+  }
+
+  validate(): void {
+    if (Number.isInteger(this.productId) === false || this.productId <= 0) {
+      throw new BusinessError(
+        "O identificador do produto precisa ser um numero inteiro maior que zero.",
+      );
+    }
+
+    if (Number.isFinite(this.quantity) === false) {
+      throw new BusinessError("A quantidade informada nao e um numero valido.");
+    }
+
+    // Estoque e contagem de itens: 2.5 unidades nao existe.
+    if (Number.isInteger(this.quantity) === false) {
+      throw new BusinessError("A quantidade precisa ser um numero inteiro.");
+    }
+
+    if (this.quantity <= 0) {
+      throw new BusinessError(
+        "A quantidade precisa ser maior que zero. Para reduzir, use a saida de estoque.",
+      );
+    }
+
+    if (this.quantity > 100000) {
+      throw new BusinessError(
+        "A quantidade de uma unica movimentacao nao pode passar de 100.000.",
+      );
+    }
+  }
+
+  getProductId(): number {
+    return this.productId;
+  }
+
+  getQuantity(): number {
+    return this.quantity;
+  }
+}
 
