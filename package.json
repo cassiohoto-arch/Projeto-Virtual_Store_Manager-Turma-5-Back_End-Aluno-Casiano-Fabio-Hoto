@@ -13,7 +13,8 @@
     "build": "tsc",
 "start": "node dist/main.js",
 "test:products": "tsx src/tests/products.test.ts",
-"test:inventory": "tsx src/tests/inventory.test.ts"
+"test:inventory": "tsx src/tests/inventory.test.ts",
+"test:orders": "tsx src/tests/orders.test.ts"
   },
   
   "author": "Casiano Fabio Hoto",

@@ -222,3 +222,52 @@ export class NewStockMovement {
   }
 }
 
+// ------------------------------------------------------------
+// Entrada de um item de pedido, como o usuario informa
+// ------------------------------------------------------------
+export interface OrderItemInput {
+  productId: number;
+  quantity: number;
+}
+
+// ------------------------------------------------------------
+// Classe de entrada: item de pedido
+// ------------------------------------------------------------
+export class NewOrderItem {
+  private readonly productId: number;
+  private readonly quantity: number;
+
+  constructor(productId: number, quantity: number) {
+    this.productId = productId;
+    this.quantity = quantity;
+  }
+
+  validate(): void {
+    if (Number.isInteger(this.productId) === false || this.productId <= 0) {
+      throw new BusinessError(
+        "O identificador do produto precisa ser um numero inteiro maior que zero.",
+      );
+    }
+
+    if (Number.isFinite(this.quantity) === false) {
+      throw new BusinessError("A quantidade informada nao e um numero valido.");
+    }
+
+    if (Number.isInteger(this.quantity) === false) {
+      throw new BusinessError("A quantidade precisa ser um numero inteiro.");
+    }
+
+    if (this.quantity <= 0) {
+      throw new BusinessError("A quantidade precisa ser maior que zero.");
+    }
+  }
+
+  getProductId(): number {
+    return this.productId;
+  }
+
+  getQuantity(): number {
+    return this.quantity;
+  }
+}
+
