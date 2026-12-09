@@ -14,7 +14,8 @@
 "start": "node dist/main.js",
 "test:products": "tsx src/tests/products.test.ts",
 "test:inventory": "tsx src/tests/inventory.test.ts",
-"test:orders": "tsx src/tests/orders.test.ts"
+"test:orders": "tsx src/tests/orders.test.ts",
+"test:payment": "tsx src/tests/payment.test.ts"
   },
   
   "author": "Casiano Fabio Hoto",

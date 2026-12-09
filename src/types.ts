@@ -271,3 +271,65 @@ export class NewOrderItem {
   }
 }
 
+// ------------------------------------------------------------
+// Classe de entrada: pagamento de pedido
+// ------------------------------------------------------------
+export class NewPayment {
+  private readonly orderId: number;
+  private readonly method: string;
+  private readonly amount: number;
+
+  constructor(orderId: number, method: string, amount: number) {
+    this.orderId = orderId;
+
+    // trim e toUpperCase aceitam "pix", "Pix" e " PIX ".
+    this.method = method.trim().toUpperCase();
+
+    // Arredonda para centavos: o banco guarda NUMERIC(10,2).
+    this.amount = Math.round(amount * 100) / 100;
+  }
+
+  validate(): void {
+    if (Number.isInteger(this.orderId) === false || this.orderId <= 0) {
+      throw new BusinessError(
+        "O identificador do pedido precisa ser um numero inteiro maior que zero.",
+      );
+    }
+
+    const accepted = ["CARD", "BOLETO", "PIX"];
+
+    if (accepted.includes(this.method) === false) {
+      throw new BusinessError(
+        "A forma de pagamento precisa ser CARD, BOLETO ou PIX.",
+      );
+    }
+
+    if (Number.isFinite(this.amount) === false) {
+      throw new BusinessError("O valor do pagamento nao e um numero valido.");
+    }
+
+    if (this.amount <= 0) {
+      throw new BusinessError("O valor do pagamento precisa ser maior que zero.");
+    }
+
+    if (this.amount > 1000000) {
+      throw new BusinessError(
+        "O valor do pagamento nao pode passar de 1.000.000,00.",
+      );
+    }
+  }
+
+  getOrderId(): number {
+    return this.orderId;
+  }
+
+  
+  getMethod(): PaymentMethod {
+    return this.method as PaymentMethod;
+  }
+
+  getAmount(): number {
+    return this.amount;
+  }
+}
+
