@@ -1,8 +1,7 @@
 // orders.ts
 // Criacao, consulta e cancelamento de pedidos.
-//
-// Este modulo usa transacao porque grava em varias tabelas.
-// Criar pedido mexe em orders, order_items e inventory.
+// Usa transacao porque grava em mais de uma tabela:
+// orders, order_items e inventory.
 
 import pool, { query } from "./database";
 import {
@@ -14,9 +13,7 @@ import {
   OrderStatus,
 } from "./types";
 
-// ------------------------------------------------------------
-// Formato das linhas devolvidas pelo banco
-// ------------------------------------------------------------
+// Linha do pedido devolvida pelo SELECT.
 interface OrderRow {
   id: number;
   customer_id: number;
@@ -35,26 +32,13 @@ interface OrderItemRow {
   unit_price: string;
 }
 
-// Consulta base dos pedidos.
-// INNER JOIN em customers: todo pedido tem cliente, garantido pela FK.
-const SELECT_ORDER = `
-  SELECT o.id,
-         o.customer_id,
-         c.name AS customer_name,
-         o.status,
-         o.total,
-         o.created_at
-    FROM orders o
-    JOIN customers c ON c.id = o.customer_id
-`;
-
 // Arredonda em duas casas, igual ao NUMERIC(10,2) do banco.
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+function round2(valor: number): number {
+  return Math.round(valor * 100) / 100;
 }
 
 function toOrderItem(row: OrderItemRow): OrderItem {
-  const unitPrice = Number(row.unit_price);
+  const preco = Number(row.unit_price);
 
   return {
     id: row.id,
@@ -62,14 +46,12 @@ function toOrderItem(row: OrderItemRow): OrderItem {
     productId: row.product_id,
     productName: row.product_name,
     quantity: row.quantity,
-    unitPrice: unitPrice,
-    subtotal: round2(unitPrice * row.quantity),
+    unitPrice: preco,
+    subtotal: round2(preco * row.quantity),
   };
 }
 
-// ------------------------------------------------------------
 // Carrega os itens de um pedido.
-// ------------------------------------------------------------
 async function loadItems(orderId: number): Promise<OrderItem[]> {
   const rows = await query<OrderItemRow>(
     `SELECT oi.id,
@@ -100,9 +82,7 @@ async function mountOrder(row: OrderRow): Promise<Order> {
   };
 }
 
-// ------------------------------------------------------------
-// CREATE - registrar um pedido
-// ------------------------------------------------------------
+// Registra um pedido.
 export async function createOrder(
   customerId: number,
   items: OrderItemInput[],
@@ -111,99 +91,112 @@ export async function createOrder(
     throw new BusinessError("O pedido precisa ter pelo menos um item.");
   }
 
-  // Consolida itens repetidos do mesmo produto.
-    const consolidated = new Map<number, number>();
+  // Junta itens repetidos do mesmo produto.
+    const unicos: { productId: number; quantity: number }[] = [];
 
   for (const item of items) {
-    const validated = new NewOrderItem(item.productId, item.quantity);
-    validated.validate();
+    const novo = new NewOrderItem(item.productId, item.quantity);
+    novo.validate();
 
-    const productId = validated.getProductId();
-    const current = consolidated.get(productId) ?? 0;
-    consolidated.set(productId, current + validated.getQuantity());
+    const repetido = unicos.find(
+      (unico) => unico.productId === novo.getProductId(),
+    );
+
+    if (repetido === undefined) {
+      unicos.push({
+        productId: novo.getProductId(),
+        quantity: novo.getQuantity(),
+      });
+    } else {
+      repetido.quantity = repetido.quantity + novo.getQuantity();
+    }
   }
 
-  // pool.connect() reserva UMA conexao.
+  // pool.connect() reserva uma conexao.
   const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
 
-    const customer = await client.query<{ id: number }>(
+    const clientes = await client.query(
       `SELECT id FROM customers WHERE id = $1`,
       [customerId],
     );
 
-    if (customer.rowCount === 0) {
+    if (clientes.rows.length === 0) {
       throw new BusinessError(`Cliente ${customerId} nao encontrado.`);
     }
 
-    const prepared: { productId: number; quantity: number; unitPrice: number }[] = [];
+    const preparados: {
+      productId: number;
+      quantity: number;
+      unitPrice: number;
+    }[] = [];
 
-    for (const [productId, quantity] of consolidated) {
-      const productRows = await client.query<{ name: string; price: string }>(
-        `SELECT name, price FROM products WHERE id = $1`,
-        [productId],
+    for (const item of unicos) {
+      // Le nome, preco e estoque atual do produto.
+      const produtos = await client.query<{
+        name: string;
+        price: string;
+        stock: number;
+      }>(
+        `SELECT p.name,
+                p.price,
+                COALESCE(i.quantity, 0) AS stock
+           FROM products p
+           LEFT JOIN inventory i ON i.product_id = p.id
+          WHERE p.id = $1`,
+        [item.productId],
       );
 
-      if (productRows.rowCount === 0) {
-        throw new BusinessError(`Produto ${productId} nao encontrado.`);
+      if (produtos.rows.length === 0) {
+        throw new BusinessError(`Produto ${item.productId} nao encontrado.`);
       }
 
-      const product = productRows.rows[0];
+      const produto = produtos.rows[0];
 
-      // A trava contra estoque negativo: o AND quantity >= $2 
-            const stockRows = await client.query<{ quantity: number }>(
+      // O AND quantity >= $2 impede estoque negativo: se nao houver
+      // saldo, nenhuma linha e alterada e a consulta volta vazia.
+      const baixa = await client.query(
         `UPDATE inventory
             SET quantity   = quantity - $2,
                 updated_at = NOW()
           WHERE product_id = $1
             AND quantity >= $2
       RETURNING quantity`,
-        [productId, quantity],
+        [item.productId, item.quantity],
       );
 
-      if (stockRows.rowCount === 0) {
-        const stockRows = await client.query<{ quantity: number }>(
-          `SELECT COALESCE(quantity, 0)::int AS quantity
-             FROM inventory
-            WHERE product_id = $1`,
-          [productId],
-        );
-
-        const available =
-          stockRows.rows.length > 0 ? stockRows.rows[0].quantity : 0;
-
+      if (baixa.rows.length === 0) {
         throw new BusinessError(
-          `Estoque insuficiente para "${product.name}": ` +
-            `disponivel ${available}, solicitado ${quantity}.`,
+          `Estoque insuficiente para "${produto.name}": ` +
+            `disponivel ${produto.stock}, solicitado ${item.quantity}.`,
         );
       }
 
-      prepared.push({
-        productId: productId,
-        quantity: quantity,
-        unitPrice: Number(product.price),
+      preparados.push({
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPrice: Number(produto.price),
       });
     }
 
-    const total = round2(
-      prepared.reduce(
-        (sum, item) => sum + round2(item.unitPrice * item.quantity),
-        0,
-      ),
-    );
+    let total = 0;
+    for (const item of preparados) {
+      total = total + item.unitPrice * item.quantity;
+    }
+    total = round2(total);
 
-    const orderRows = await client.query<{ id: number }>(
+    const pedidos = await client.query<{ id: number }>(
       `INSERT INTO orders (customer_id, status, total)
             VALUES ($1, 'OPEN', $2)
          RETURNING id`,
       [customerId, total],
     );
 
-    const orderId = orderRows.rows[0].id;
+    const orderId = pedidos.rows[0].id;
 
-    for (const item of prepared) {
+    for (const item of preparados) {
       await client.query(
         `INSERT INTO order_items (order_id, product_id, quantity, unit_price)
               VALUES ($1, $2, $3, $4)`,
@@ -211,32 +204,36 @@ export async function createOrder(
       );
     }
 
-        await client.query("COMMIT");
+    await client.query("COMMIT");
 
-    const created = await findOrderById(orderId);
+    const criado = await findOrderById(orderId);
 
-    if (created === null) {
+    if (criado === null) {
       throw new BusinessError(
-        `Pedido ${orderId} nao encontrado apos a criacao.`,
+        `Pedido ${orderId} nao encontrado depois da criacao.`,
       );
     }
 
-    return created;
+    return criado;
   } catch (erro) {
-        await client.query("ROLLBACK");
-        throw erro;
+    await client.query("ROLLBACK");
+    throw erro;
   } finally {
-       client.release();
+    client.release();
   }
 }
 
-// ------------------------------------------------------------
-// READ - buscar pedido pelo id, com os itens
-// ------------------------------------------------------------
 export async function findOrderById(id: number): Promise<Order | null> {
   const rows = await query<OrderRow>(
-    `${SELECT_ORDER}
-  WHERE o.id = $1`,
+    `SELECT o.id,
+            o.customer_id,
+            c.name AS customer_name,
+            o.status,
+            o.total,
+            o.created_at
+       FROM orders o
+       JOIN customers c ON c.id = o.customer_id
+      WHERE o.id = $1`,
     [id],
   );
 
@@ -247,86 +244,112 @@ export async function findOrderById(id: number): Promise<Order | null> {
   return mountOrder(rows[0]);
 }
 
-// ------------------------------------------------------------
-// READ - listar todos os pedidos (RF12)
-// ------------------------------------------------------------
 export async function listOrders(): Promise<Order[]> {
   const rows = await query<OrderRow>(
-    `${SELECT_ORDER}
-  ORDER BY o.id DESC`,
+    `SELECT o.id,
+            o.customer_id,
+            c.name AS customer_name,
+            o.status,
+            o.total,
+            o.created_at
+       FROM orders o
+       JOIN customers c ON c.id = o.customer_id
+   ORDER BY o.id DESC`,
   );
 
-  return Promise.all(rows.map(mountOrder));
+  const pedidos: Order[] = [];
+
+  for (const row of rows) {
+    pedidos.push(await mountOrder(row));
+  }
+
+  return pedidos;
 }
 
-// ------------------------------------------------------------
-// READ - pedidos de um cliente especifico (RF12)
-// ------------------------------------------------------------
 export async function listOrdersByCustomer(
   customerId: number,
 ): Promise<Order[]> {
   const rows = await query<OrderRow>(
-    `${SELECT_ORDER}
-  WHERE o.customer_id = $1
-  ORDER BY o.id DESC`,
+    `SELECT o.id,
+            o.customer_id,
+            c.name AS customer_name,
+            o.status,
+            o.total,
+            o.created_at
+       FROM orders o
+       JOIN customers c ON c.id = o.customer_id
+      WHERE o.customer_id = $1
+   ORDER BY o.id DESC`,
     [customerId],
   );
 
-  return Promise.all(rows.map(mountOrder));
+  const pedidos: Order[] = [];
+
+  for (const row of rows) {
+    pedidos.push(await mountOrder(row));
+  }
+
+  return pedidos;
 }
 
-// ------------------------------------------------------------
-// CANCEL - cancelar pedido e devolver os itens ao estoque (RF10)
-// ------------------------------------------------------------
+// Cancela o pedido e devolve os itens ao estoque.
 export async function cancelOrder(orderId: number): Promise<Order> {
   const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
 
-    const orderRows = await client.query<{ id: number; status: OrderStatus }>(
-      `SELECT id, status FROM orders WHERE id = $1 FOR UPDATE`,
+    const pedidos = await client.query<{ status: OrderStatus }>(
+      `SELECT status FROM orders WHERE id = $1`,
       [orderId],
     );
 
-    if (orderRows.rowCount === 0) {
+    if (pedidos.rows.length === 0) {
       throw new BusinessError(`Pedido ${orderId} nao encontrado.`);
     }
 
-    const status = orderRows.rows[0].status;
+    const status = pedidos.rows[0].status;
 
     if (status === "CANCELLED") {
       throw new BusinessError(`O pedido ${orderId} ja esta cancelado.`);
     }
 
-       if (status === "PAID") {
+    if (status === "PAID") {
       throw new BusinessError(
         `O pedido ${orderId} esta pago e nao pode ser cancelado.`,
       );
     }
 
-    const items = await client.query<{ product_id: number; quantity: number }>(
-      `SELECT product_id, quantity
-         FROM order_items
-        WHERE order_id = $1`,
-      [orderId],
-    );
+    const itens = await client.query<{
+      product_id: number;
+      quantity: number;
+    }>(`SELECT product_id, quantity FROM order_items WHERE order_id = $1`, [
+      orderId,
+    ]);
 
-    for (const item of items.rows) {
-            await client.query(
-        `INSERT INTO inventory (product_id, quantity)
-              VALUES ($1, $2)
-         ON CONFLICT (product_id)
-         DO UPDATE SET quantity   = inventory.quantity + EXCLUDED.quantity,
-                       updated_at = NOW()`,
+    for (const item of itens.rows) {
+      // Devolve a quantidade ao estoque. Se o produto nao tiver
+      // linha em inventory, o INSERT cria.
+      const alterados = await client.query(
+        `UPDATE inventory
+            SET quantity   = quantity + $2,
+                updated_at = NOW()
+          WHERE product_id = $1
+      RETURNING quantity`,
         [item.product_id, item.quantity],
       );
+
+      if (alterados.rows.length === 0) {
+        await client.query(
+          `INSERT INTO inventory (product_id, quantity) VALUES ($1, $2)`,
+          [item.product_id, item.quantity],
+        );
+      }
     }
 
-    await client.query(
-      `UPDATE orders SET status = 'CANCELLED' WHERE id = $1`,
-      [orderId],
-    );
+    await client.query(`UPDATE orders SET status = 'CANCELLED' WHERE id = $1`, [
+      orderId,
+    ]);
 
     await client.query("COMMIT");
   } catch (erro) {
@@ -336,18 +359,18 @@ export async function cancelOrder(orderId: number): Promise<Order> {
     client.release();
   }
 
-  const cancelled = await findOrderById(orderId);
+  const cancelado = await findOrderById(orderId);
 
-  if (cancelled === null) {
-    throw new BusinessError(`Pedido ${orderId} nao encontrado apos o cancelamento.`);
+  if (cancelado === null) {
+    throw new BusinessError(
+      `Pedido ${orderId} nao encontrado depois do cancelamento.`,
+    );
   }
 
-  return cancelled;
+  return cancelado;
 }
 
-// ------------------------------------------------------------
-// RELATORIO - pedidos pendentes de pagamento (RF18)
-// ------------------------------------------------------------
+// Pedidos que ainda nao tem pagamento.
 export async function listPendingPaymentOrders(): Promise<Order[]> {
   const rows = await query<OrderRow>(
     `SELECT o.id,
@@ -364,12 +387,16 @@ export async function listPendingPaymentOrders(): Promise<Order[]> {
    ORDER BY o.id`,
   );
 
-  return Promise.all(rows.map(mountOrder));
+  const pedidos: Order[] = [];
+
+  for (const row of rows) {
+    pedidos.push(await mountOrder(row));
+  }
+
+  return pedidos;
 }
 
-// ------------------------------------------------------------
-// RELATORIO - total de pedidos e valor gasto por cliente (RF18)
-// ------------------------------------------------------------
+// Total de pedidos e valor gasto por cliente.
 export async function totalOrdersAndSpentByCustomer(): Promise<
   { customerId: number; customerName: string; orders: number; spent: number }[]
 > {
@@ -391,17 +418,26 @@ export async function totalOrdersAndSpentByCustomer(): Promise<
    ORDER BY spent DESC, c.name`,
   );
 
-  return rows.map((row) => ({
-    customerId: row.customer_id,
-    customerName: row.customer_name,
-    orders: row.orders,
-    spent: Number(row.spent),
-  }));
+  const resultado: {
+    customerId: number;
+    customerName: string;
+    orders: number;
+    spent: number;
+  }[] = [];
+
+  for (const row of rows) {
+    resultado.push({
+      customerId: row.customer_id,
+      customerName: row.customer_name,
+      orders: row.orders,
+      spent: Number(row.spent),
+    });
+  }
+
+  return resultado;
 }
 
-// ------------------------------------------------------------
-// RELATORIO - quantidade vendida por produto (RF18)
-// ------------------------------------------------------------
+// Quantidade vendida por produto.
 export async function quantitySoldByProduct(): Promise<
   { productId: number; productName: string; quantitySold: number }[]
 > {
@@ -420,9 +456,19 @@ export async function quantitySoldByProduct(): Promise<
    ORDER BY quantity_sold DESC, p.name`,
   );
 
-  return rows.map((row) => ({
-    productId: row.product_id,
-    productName: row.product_name,
-    quantitySold: row.quantity_sold,
-  }));
+  const resultado: {
+    productId: number;
+    productName: string;
+    quantitySold: number;
+  }[] = [];
+
+  for (const row of rows) {
+    resultado.push({
+      productId: row.product_id,
+      productName: row.product_name,
+      quantitySold: row.quantity_sold,
+    });
+  }
+
+  return resultado;
 }
