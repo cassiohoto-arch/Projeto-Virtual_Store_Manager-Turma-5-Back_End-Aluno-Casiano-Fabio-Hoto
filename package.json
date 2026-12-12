@@ -8,8 +8,16 @@
     "build": "tsc",
     "start": "node dist/main.js",
     "db:schema": "psql -U postgres -d virtual_store -f database/schema.sql",
-    "db:setup": "tsx src/setup.ts"
+    "db:setup": "tsx src/setup.ts",
+    "test:clients": "tsx src/tests/clients.test.ts",
+    "build": "tsc",
+"start": "node dist/main.js",
+"test:products": "tsx src/tests/products.test.ts",
+"test:inventory": "tsx src/tests/inventory.test.ts",
+"test:orders": "tsx src/tests/orders.test.ts",
+"test:payment": "tsx src/tests/payment.test.ts"
   },
+  
   "author": "Casiano Fabio Hoto",
   "license": "ISC",
   "dependencies": {
