@@ -103,21 +103,14 @@ export class NewCustomer {
   }
 }
 
-// ------------------------------------------------------------
 // Classe de entrada: novo produto
-// ------------------------------------------------------------
 export class NewProduct {
   private readonly name: string;
   private readonly price: number;
-  private readonly initialStock: number;
 
-  constructor(name: string, price: number, initialStock: number = 0) {
+  constructor(name: string, price: number) {
     this.name = name.trim();
-
-    // A coluna price e NUMERIC(10,2): guarda no maximo duas casas.
-        this.price = Math.round(price * 100) / 100;
-
-    this.initialStock = initialStock;
+    this.price = price;
   }
 
   validate(): void {
@@ -133,29 +126,14 @@ export class NewProduct {
       );
     }
 
-    // isFinite barra NaN e Infinity. Se alguem passar Number("abc"),
-    // o valor e NaN e cai aqui.
+    // isFinite barra NaN. Number("abc") da NaN, e NaN nao e
+    // maior nem menor que zero, entao passaria pelos testes abaixo.
     if (Number.isFinite(this.price) === false) {
       throw new BusinessError("O preco informado nao e um numero valido.");
     }
 
     if (this.price <= 0) {
       throw new BusinessError("O preco do produto precisa ser maior que zero.");
-    }
-
-    if (this.price > 1000000) {
-      throw new BusinessError(
-        "O preco do produto nao pode passar de 1.000.000,00.",
-      );
-    }
-
-    // isInteger barra 1.5, 2.7 e afins. Estoque e contagem de itens.
-    if (Number.isInteger(this.initialStock) === false) {
-      throw new BusinessError("O estoque inicial precisa ser um numero inteiro.");
-    }
-
-    if (this.initialStock < 0) {
-      throw new BusinessError("O estoque inicial nao pode ser negativo.");
     }
   }
 
@@ -165,10 +143,6 @@ export class NewProduct {
 
   getPrice(): number {
     return this.price;
-  }
-
-  getInitialStock(): number {
-    return this.initialStock;
   }
 }
 
