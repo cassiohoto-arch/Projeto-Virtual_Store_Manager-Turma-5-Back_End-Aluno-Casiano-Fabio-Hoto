@@ -1,14 +1,11 @@
 // inventory.ts
-// Controle de estoque: consulta, entrada, saida e listagens.
-//
-// A quantidade nunca pode ficar negativa. Existem duas defesas:
-//   1) a validacao no TypeScript, que recusa quantidade <= 0;
-//   2) o CHECK (quantity >= 0) da tabela, que o banco aplica sozinho.
+// Controle de estoque: consultar, dar entrada e dar saida.
 
 import { query } from "./database";
 import { BusinessError, InventoryItem, NewStockMovement } from "./types";
 
-// Formato da linha devolvida pelo SELECT com JOIN.
+// Linha que o SELECT devolve.
+// price vem como texto porque a coluna no banco e NUMERIC(10,2).
 interface InventoryRow {
   product_id: number;
   product_name: string;
@@ -16,16 +13,6 @@ interface InventoryRow {
   quantity: number;
   updated_at: Date;
 }
-
-const SELECT_INVENTORY = `
-  SELECT p.id   AS product_id,
-         p.name AS product_name,
-         p.price,
-         COALESCE(i.quantity, 0)::int AS quantity,
-         COALESCE(i.updated_at, p.created_at) AS updated_at
-    FROM products p
-    LEFT JOIN inventory i ON i.product_id = p.id
-`;
 
 function toInventoryItem(row: InventoryRow): InventoryItem {
   return {
@@ -37,15 +24,19 @@ function toInventoryItem(row: InventoryRow): InventoryItem {
   };
 }
 
-// ------------------------------------------------------------
-// READ - estoque de um produto
-// ------------------------------------------------------------
+// Consulta o estoque de um produto. Devolve null se o produto nao existe.
 export async function findInventoryByProductId(
   productId: number,
 ): Promise<InventoryItem | null> {
   const rows = await query<InventoryRow>(
-    `${SELECT_INVENTORY}
-  WHERE p.id = $1`,
+    `SELECT p.id   AS product_id,
+            p.name AS product_name,
+            p.price,
+            COALESCE(i.quantity, 0) AS quantity,
+            COALESCE(i.updated_at, p.created_at) AS updated_at
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+      WHERE p.id = $1`,
     [productId],
   );
 
@@ -56,9 +47,7 @@ export async function findInventoryByProductId(
   return toInventoryItem(rows[0]);
 }
 
-// ------------------------------------------------------------
-// READ - apenas a quantidade
-// ------------------------------------------------------------
+// So a quantidade, para quem nao precisa do resto.
 export async function getStock(productId: number): Promise<number> {
   const item = await findInventoryByProductId(productId);
 
@@ -69,115 +58,137 @@ export async function getStock(productId: number): Promise<number> {
   return item.quantity;
 }
 
-// ------------------------------------------------------------
-// ENTRADA - soma quantidade ao estoque
-// ------------------------------------------------------------
+// Entrada: soma a quantidade ao estoque.
 export async function registerEntry(
   productId: number,
   quantity: number,
 ): Promise<InventoryItem> {
-  const movement = new NewStockMovement(productId, quantity);
-  movement.validate();
+  const movimentacao = new NewStockMovement(productId, quantity);
+  movimentacao.validate();
 
-  const current = await findInventoryByProductId(movement.getProductId());
-  if (current === null) {
+  const produto = await findInventoryByProductId(movimentacao.getProductId());
+
+  if (produto === null) {
     throw new BusinessError(`Produto ${productId} nao encontrado.`);
   }
 
-    await query(
-    `INSERT INTO inventory (product_id, quantity)
-          VALUES ($1, $2)
-     ON CONFLICT (product_id)
-     DO UPDATE SET quantity   = inventory.quantity + EXCLUDED.quantity,
-                   updated_at = NOW()`,
-    [movement.getProductId(), movement.getQuantity()],
+  // Soma na linha que ja existe.
+  const alterados = await query(
+    `UPDATE inventory
+        SET quantity   = quantity + $2,
+            updated_at = NOW()
+      WHERE product_id = $1
+  RETURNING quantity` ,
+      [movimentacao.getProductId(), movimentacao.getQuantity()],
   );
 
-  const updated = await findInventoryByProductId(movement.getProductId());
-  if (updated === null) {
-    throw new BusinessError(
-      `Produto ${productId} nao encontrado apos a entrada de estoque.`,
+  // Se o produto ainda nao tinha linha de estoque, cria agora.
+  if (alterados.length === 0) {
+    await query(
+      `INSERT INTO inventory (product_id, quantity) VALUES ($1, $2)`,
+      [movimentacao.getProductId(), movimentacao.getQuantity()],
     );
   }
 
-  return updated;
+  const atualizado = await findInventoryByProductId(movimentacao.getProductId());
+
+  if (atualizado === null) {
+    throw new BusinessError(
+      `Produto ${productId} nao encontrado depois da entrada de estoque.`,
+    );
+  }
+
+  return atualizado;
 }
 
-// ------------------------------------------------------------
-// SAIDA - subtrai quantidade do estoque
-// ------------------------------------------------------------
+// Saida: subtrai a quantidade do estoque.
 export async function registerExit(
   productId: number,
   quantity: number,
 ): Promise<InventoryItem> {
-  const movement = new NewStockMovement(productId, quantity);
-  movement.validate();
+  const movimentacao = new NewStockMovement(productId, quantity);
+  movimentacao.validate();
 
-  const current = await findInventoryByProductId(movement.getProductId());
-  if (current === null) {
+  const produto = await findInventoryByProductId(movimentacao.getProductId());
+
+  if (produto === null) {
     throw new BusinessError(`Produto ${productId} nao encontrado.`);
   }
 
-  const rows = await query<{ product_id: number; quantity: number }>(
+  // O AND quantity >= $2 e o que impede estoque negativo.
+    const alterados = await query<{ quantity: number }>(
     `UPDATE inventory
         SET quantity   = quantity - $2,
             updated_at = NOW()
       WHERE product_id = $1
         AND quantity >= $2
-  RETURNING product_id, quantity`,
-    [movement.getProductId(), movement.getQuantity()],
+  RETURNING quantity`,
+    [movimentacao.getProductId(), movimentacao.getQuantity()],
   );
 
-    if (rows.length === 0) {
+  if (alterados.length === 0) {
     throw new BusinessError(
-      `Estoque insuficiente para "${current.productName}": ` +
-        `disponivel ${current.quantity}, solicitado ${movement.getQuantity()}.`,
+      `Estoque insuficiente para "${produto.productName}": ` +
+        `disponivel ${produto.quantity}, solicitado ${movimentacao.getQuantity()}.`,
     );
   }
 
-  const updated = await findInventoryByProductId(movement.getProductId());
-  if (updated === null) {
+  const atualizado = await findInventoryByProductId(movimentacao.getProductId());
+
+  if (atualizado === null) {
     throw new BusinessError(
-      `Produto ${productId} nao encontrado apos a saida de estoque.`,
+      `Produto ${productId} nao encontrado depois da saida de estoque.`,
     );
   }
 
-  return updated;
+  return atualizado;
 }
 
-// ------------------------------------------------------------
-// READ - todos os produtos com a quantidade em estoque (RF08)
-// ------------------------------------------------------------
+// Todos os produtos com a quantidade em estoque.
 export async function listInventory(): Promise<InventoryItem[]> {
   const rows = await query<InventoryRow>(
-    `${SELECT_INVENTORY}
-  ORDER BY p.name`,
+    `SELECT p.id   AS product_id,
+            p.name AS product_name,
+            p.price,
+            COALESCE(i.quantity, 0) AS quantity,
+            COALESCE(i.updated_at, p.created_at) AS updated_at
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+   ORDER BY p.name`,
   );
 
   return rows.map(toInventoryItem);
 }
 
-// ------------------------------------------------------------
-// READ - somente produtos com estoque disponivel (RF18)
-// ------------------------------------------------------------
+// So os produtos com estoque maior que zero.
 export async function listAvailableStock(): Promise<InventoryItem[]> {
   const rows = await query<InventoryRow>(
-    `${SELECT_INVENTORY}
-  WHERE COALESCE(i.quantity, 0) > 0
-  ORDER BY p.name`,
+    `SELECT p.id   AS product_id,
+            p.name AS product_name,
+            p.price,
+            COALESCE(i.quantity, 0) AS quantity,
+            COALESCE(i.updated_at, p.created_at) AS updated_at
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+      WHERE COALESCE(i.quantity, 0) > 0
+   ORDER BY p.name`,
   );
 
   return rows.map(toInventoryItem);
 }
 
-// ------------------------------------------------------------
-// READ - somente produtos sem estoque (RF18)
-// ------------------------------------------------------------
+// So os produtos sem estoque.
 export async function listOutOfStock(): Promise<InventoryItem[]> {
   const rows = await query<InventoryRow>(
-    `${SELECT_INVENTORY}
-  WHERE COALESCE(i.quantity, 0) = 0
-  ORDER BY p.name`,
+    `SELECT p.id   AS product_id,
+            p.name AS product_name,
+            p.price,
+            COALESCE(i.quantity, 0) AS quantity,
+            COALESCE(i.updated_at, p.created_at) AS updated_at
+       FROM products p
+       LEFT JOIN inventory i ON i.product_id = p.id
+      WHERE COALESCE(i.quantity, 0) = 0
+   ORDER BY p.name`,
   );
 
   return rows.map(toInventoryItem);

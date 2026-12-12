@@ -146,9 +146,8 @@ export class NewProduct {
   }
 }
 
-// ------------------------------------------------------------
-// Classe de entrada: movimentacao de estoque
-// ------------------------------------------------------------
+
+// Classe de entrada: movimentacao de estoque.
 export class NewStockMovement {
   private readonly productId: number;
   private readonly quantity: number;
@@ -177,12 +176,6 @@ export class NewStockMovement {
     if (this.quantity <= 0) {
       throw new BusinessError(
         "A quantidade precisa ser maior que zero. Para reduzir, use a saida de estoque.",
-      );
-    }
-
-    if (this.quantity > 100000) {
-      throw new BusinessError(
-        "A quantidade de uma unica movimentacao nao pode passar de 100.000.",
       );
     }
   }
