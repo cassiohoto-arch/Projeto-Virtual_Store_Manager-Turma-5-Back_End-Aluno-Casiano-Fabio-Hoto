@@ -238,9 +238,8 @@ export class NewOrderItem {
   }
 }
 
-// ------------------------------------------------------------
-// Classe de entrada: pagamento de pedido
-// ------------------------------------------------------------
+
+// Classe de entrada: pagamento de pedido.
 export class NewPayment {
   private readonly orderId: number;
   private readonly method: string;
@@ -248,12 +247,8 @@ export class NewPayment {
 
   constructor(orderId: number, method: string, amount: number) {
     this.orderId = orderId;
-
-    // trim e toUpperCase aceitam "pix", "Pix" e " PIX ".
     this.method = method.trim().toUpperCase();
-
-    // Arredonda para centavos: o banco guarda NUMERIC(10,2).
-    this.amount = Math.round(amount * 100) / 100;
+    this.amount = amount;
   }
 
   validate(): void {
@@ -263,9 +258,9 @@ export class NewPayment {
       );
     }
 
-    const accepted = ["CARD", "BOLETO", "PIX"];
+    const aceitas = ["CARD", "BOLETO", "PIX"];
 
-    if (accepted.includes(this.method) === false) {
+    if (aceitas.includes(this.method) === false) {
       throw new BusinessError(
         "A forma de pagamento precisa ser CARD, BOLETO ou PIX.",
       );
@@ -278,19 +273,12 @@ export class NewPayment {
     if (this.amount <= 0) {
       throw new BusinessError("O valor do pagamento precisa ser maior que zero.");
     }
-
-    if (this.amount > 1000000) {
-      throw new BusinessError(
-        "O valor do pagamento nao pode passar de 1.000.000,00.",
-      );
-    }
   }
 
   getOrderId(): number {
     return this.orderId;
   }
 
-  
   getMethod(): PaymentMethod {
     return this.method as PaymentMethod;
   }
